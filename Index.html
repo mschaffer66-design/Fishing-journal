@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Pyr Outdoors Fishing Journal</title>
+  <style>
+    body{font-family:system-ui,sans-serif;background:#0f172a;color:#f8fafc;margin:0;padding:16px}
+    .card{background:#1e293b;border:1px solid #334155;border-radius:12px;padding:14px;margin-bottom:12px}
+    label{display:block;font-size:12px;color:#94a3b8;margin-top:10px}
+    input,select,textarea,button{width:100%;box-sizing:border-box;margin-top:4px;padding:10px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#f8fafc;font-size:15px}
+    button{background:#0284c7;border:none;font-weight:600;cursor:pointer}
+    .row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+    .entry{background:#0f172a;border:1px solid #334155;border-radius:8px;padding:10px;margin-top:8px;font-size:13px}
+    img{max-width:100%;border-radius:8px;margin-top:8px}
+    .muted{color:#94a3b8;font-size:12px}
+  </style>
+</head>
+<body>
+  <h2 style="margin:0 0 4px">Fishing Journal (Standalone)</h2>
+  <div class="muted" id="status">Ready · Saved locally on this phone</div>
+
+  <div class="card">
+    <div class="row">
+      <button type="button" id="gpsBtn">Get GPS</button>
+      <button type="button" id="wxBtn">Pull Weather</button>
+    </div>
+    <div class="row">
+      <div><label>Lat</label><input id="lat" placeholder="29.67"></div>
+      <div><label>Lng</label><input id="lng" placeholder="-83.39"></div>
+    </div>
+    <div class="muted" id="wxBox" style="margin-top:6px">No weather pulled yet.</div>
+
+    <label>Species</label>
+    <input id="species" placeholder="Redfish, Trout, Walleye...">
+    <div class="row">
+      <div><label>Length (in)</label><input id="len" type="number" step="0.1"></div>
+      <div><label>Weight (lb)</label><input id="wt" type="number" step="0.1"></div>
+    </div>
+    <label>Boat / Rod / Reel / Bait</label>
+    <input id="gear" placeholder="Scout 200 · Gold spoon">
+    <label>Photo (Camera or Gallery)</label>
+    <input id="photo" type="file" accept="image/*" capture="environment">
+    <img id="preview" style="display:none">
+    <label>Notes</label>
+    <textarea id="notes" rows="2"></textarea>
+    <button type="button" id="saveBtn" style="margin-top:12px;background:#16a34a">Save Catch</button>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <button type="button" id="exportBtn">Export JSON Backup</button>
+      <button type="button" id="clearBtn" style="background:#991b1b">Clear All</button>
+    </div>
+    <div id="list"></div>
+  </div>
+
+<script>
+const KEY = 'pyr_fish_logs_v1';
+let photoData = '';
+const $ = id => document.getElementById(id);
+const loadLogs = () => JSON.parse(localStorage.getItem(KEY) || '[]');
+const saveLogs = rows => localStorage.setItem(KEY, JSON.stringify(rows));
+
+$('photo').onchange = e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const r = new FileReader();
+  r.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      const scale = Math.min(1, 900 / Math.max(img.width, img.height));
+      c.width = img.width * scale; c.height = img.height * scale;
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      photoData = c.toDataURL('image/jpeg', 0.72);
+      $('preview').src = photoData; $('preview').style.display = 'block';
+    };
+    img.src = r.result;
+  };
+  r.readAsDataURL(f);
+};
+
+$('gpsBtn').onclick = () => {
+  $('status').textContent = 'Getting GPS...';
+  navigator.geolocation.getCurrentPosition(
+    p => {
+      $('lat').value = p.coords.latitude.toFixed(5);
+      $('lng').value = p.coords.longitude.toFixed(5);
+      $('status').textContent = `GPS locked (±${Math.round(p.coords.accuracy)}m)`;
+    },
+    e => { $('status').textContent = `GPS Error ${e.code}: ${e.message}`; },
+    { enableHighAccuracy: true, timeout: 20000, maximumAge: 60000 }
+  );
+};
+
+$('wxBtn').onclick = async () => {
+  const lat = $('lat').value, lng = $('lng').value;
+  if (!lat || !lng) return alert('Get or enter GPS coordinates first.');
+  $('wxBox').textContent = 'Pulling weather & barometer...';
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,pressure_msl,cloud_cover,wind_speed_10m&temperature_unit=fahrenheit&wind_speed_unit=mph`;
+    const d = await (await fetch(url)).json();
+    const c = d.current;
+    $('wxBox').textContent = `${c.temperature_2m}°F · ${c.pressure_msl} hPa · Wind ${c.wind_speed_10m} mph · Clouds ${c.cloud_cover}%`;
+  } catch (err) {
+    $('wxBox').textContent = 'Offline or weather fetch failed — save catch and pull later.';
+  }
+};
+
+$('saveBtn').onclick = () => {
+  const rows = loadLogs();
+  rows.unshift({
+    id: Date.now(),
+    time: new Date().toISOString(),
+    lat: $('lat').value, lng: $('lng').value,
+    wx: $('wxBox').textContent,
+    species: $('species').value || 'Unspecified',
+    len: $('len').value, wt: $('wt').value,
+    gear: $('gear').value, notes: $('notes').value,
+    photo: photoData
+  });
+  saveLogs(rows);
+  $('species').value = $('len').value = $('wt').value = $('notes').value = '';
+  photoData = ''; $('preview').style.display = 'none';
+  render();
+  $('status').textContent = `Saved (${rows.length} total)`;
+};
+
+$('exportBtn').onclick = () => {
+  const blob = new Blob([JSON.stringify(loadLogs(), null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `fishing-journal-${new Date().toISOString().slice(0,10)}.json`;
+  a.click();
+};
+
+$('clearBtn').onclick = () => {
+  if (confirm('Delete all saved catches on this phone?')) { localStorage.removeItem(KEY); render(); }
+};
+
+function render() {
+  const rows = loadLogs();
+  $('list').innerHTML = rows.map(r => `
+    <div class="entry">
+      <b>${r.species}</b> · ${new Date(r.time).toLocaleString()}<br>
+      GPS: ${r.lat || '?'}, ${r.lng || '?'} · ${r.len || '-'}in / ${r.wt || '-'}lb<br>
+      Gear: ${r.gear || '-'} · ${r.wx || ''}<br>
+      ${r.notes ? `Notes: ${r.notes}<br>` : ''}
+      ${r.photo ? `<img src="${r.photo}">` : ''}
+    </div>
+  `).join('') || '<div class="muted">No catches saved yet.</div>';
+}
+render();
+</script>
+</body>
+</html>
